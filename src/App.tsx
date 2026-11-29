@@ -445,43 +445,66 @@ async function saveHouseholdDetails() {
   setHouseholdSaving(false);
 }
 
+
 async function createHousehold() {
-  if (!session?.user || !newHouseholdName.trim()) return;
+  const householdName = newHouseholdName.trim();
+
+  if (!session?.user || !householdName) {
+    setHouseholdMessage("Please sign in and enter a household name.");
+    return;
+  }
+
   setHouseholdSaving(true);
-  const { data: { user }, error: userError } =
-  await supabase.auth.getUser();
+  setHouseholdMessage("");
 
-if (userError || !user) {
-  setHouseholdMessage("Please sign in again.");
-  setHouseholdSaving(false);
-  return;
-}
+  // Step 1: Insert without requesting the returned row.
+  const { error: insertError } = await supabase
+    .from("households")
+    .insert({
+      name: householdName,
+      currency: "THB",
+      created_by: session.user.id,
+      icon: "🏡",
+    });
 
-console.log("Current authenticated user:", user.id);
-console.log("Session user:", session.user.id);
-const { data: authData, error: authError } = await supabase.auth.getUser();
-
-console.log("Current Supabase user ID:", authData.user?.id);
-console.log("Session user ID:", session.user.id);
-console.log("Auth error:", authError);
-
-const { data: created, error } = await supabase
-  .from("households")
-  .insert({
-    name: newHouseholdName.trim(),
-    currency: "THB",
-    created_by: user.id,
-    icon: "🏡"
-  })
-  .select("id, name, currency, icon")
-  .single();
-  if (error) {
-    setHouseholdMessage(`Couldn't create household: ${error.message}`);
+  if (insertError) {
+    console.error("Household insert error:", insertError);
+    setHouseholdMessage(
+      `Couldn't create household: ${insertError.message}`
+    );
     setHouseholdSaving(false);
     return;
   }
-  // The existing add_household_creator trigger creates the owner's membership.
-  setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
+
+  // Step 2: The database trigger creates the owner's membership.
+  // Step 3: Fetch the household in a separate request.
+  const { data: created, error: fetchError } = await supabase
+    .from("households")
+    .select("id, name, currency, icon")
+    .eq("created_by", session.user.id)
+    .eq("name", householdName)
+    .limit(1)
+    .maybeSingle();
+
+  if (fetchError || !created) {
+    console.error("Household fetch error:", fetchError);
+    setHouseholdMessage(
+      "Household was created, but we couldn't load it. Please refresh and check your household list."
+    );
+    setHouseholdSaving(false);
+    return;
+  }
+
+  setHouseholds((current) => [
+    ...current,
+    {
+      ...created,
+      icon: created.icon ?? "🏡",
+      role: "owner",
+      memberCount: 1,
+    },
+  ]);
+
   setActiveHouseholdId(created.id);
   setNewHouseholdName("");
   setShowCreateHousehold(false);
