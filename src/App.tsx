@@ -531,16 +531,39 @@ async function saveMemberIdentity(memberId: string) {
   setHouseholdMessage("Member details updated.");
 }
 
+
 async function createHouseholdInvitation() {
-  if (!activeHouseholdId || !inviteEmail.trim()) return;
-  const { error } = await supabase.from("household_invitations").insert({
-    household_id: activeHouseholdId,
-    email: inviteEmail.trim().toLowerCase(),
-    invited_by: session!.user.id,
-    role: "member",
-  });
-  setInviteMessage(error ? `Couldn't create invitation: ${error.message}` : "Invitation created. Email delivery still needs to be connected.");
-  if (!error) setInviteEmail("");
+  if (!session?.user || !activeHouseholdId || !inviteEmail.trim()) {
+    setInviteMessage("Please enter an email address.");
+    return;
+  }
+
+  setInviteMessage("Sending invitation...");
+
+  const { data, error } = await supabase.functions.invoke(
+    "send-household-invitation",
+    {
+      body: {
+        household_id: activeHouseholdId,
+        email: inviteEmail.trim().toLowerCase(),
+      },
+    }
+  );
+
+  if (error) {
+    setInviteMessage(`Couldn't send invitation: ${error.message}`);
+    return;
+  }
+
+  if (data?.error) {
+    setInviteMessage(`Couldn't send invitation: ${data.error}`);
+    return;
+  }
+
+  setInviteMessage(
+    data?.message ?? "Invitation email sent successfully."
+  );
+  setInviteEmail("");
 }
 
 async function handleSaveProfile() {
