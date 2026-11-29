@@ -459,6 +459,11 @@ if (userError || !user) {
 
 console.log("Current authenticated user:", user.id);
 console.log("Session user:", session.user.id);
+const { data: authData, error: authError } = await supabase.auth.getUser();
+
+console.log("Current Supabase user ID:", authData.user?.id);
+console.log("Session user ID:", session.user.id);
+console.log("Auth error:", authError);
 
 const { data: created, error } = await supabase
   .from("households")
