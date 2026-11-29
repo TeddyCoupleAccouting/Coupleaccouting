@@ -448,10 +448,28 @@ async function saveHouseholdDetails() {
 async function createHousehold() {
   if (!session?.user || !newHouseholdName.trim()) return;
   setHouseholdSaving(true);
-  const { data: created, error } = await supabase.from("households")
-    .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
-    .select("id, name, currency, icon")
-    .single();
+  const { data: { user }, error: userError } =
+  await supabase.auth.getUser();
+
+if (userError || !user) {
+  setHouseholdMessage("Please sign in again.");
+  setHouseholdSaving(false);
+  return;
+}
+
+console.log("Current authenticated user:", user.id);
+console.log("Session user:", session.user.id);
+
+const { data: created, error } = await supabase
+  .from("households")
+  .insert({
+    name: newHouseholdName.trim(),
+    currency: "THB",
+    created_by: user.id,
+    icon: "🏡"
+  })
+  .select("id, name, currency, icon")
+  .single();
   if (error) {
     setHouseholdMessage(`Couldn't create household: ${error.message}`);
     setHouseholdSaving(false);
