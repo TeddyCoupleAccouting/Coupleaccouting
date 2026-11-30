@@ -5,6 +5,7 @@ import type { Session } from "@supabase/supabase-js";
 import "./App.css";
 import { supabase } from "./supabase";
 import Auth from "./Auth";
+import AcceptInvitation from "./AcceptInvitation";
 
 type Space = "household" | "personal";
 type Tab = "Home" | "Activity" | "Reports" | "My Finance" | "Settings";
@@ -1823,6 +1824,15 @@ setSharedBalance((current) =>
       </div>
     );
   }
+
+if (window.location.pathname === "/accept-invitation") {
+  return (
+    <AcceptInvitation
+      session={session}
+      authLoading={authLoading}
+    />
+  );
+}
 
   if (!session || window.location.hash.includes("type=recovery")) {
     return <Auth />;

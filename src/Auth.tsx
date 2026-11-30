@@ -3,7 +3,12 @@ import { supabase } from "./supabase";
 
 type AuthMode = "login" | "signup" | "forgot" | "update-password";
 
-export default function Auth() {
+type AuthProps = {
+  redirectTo?: string;
+};
+
+export default function Auth({ redirectTo }: AuthProps) {
+
   const [mode, setMode] = useState<AuthMode>(() =>
     window.location.hash.includes("type=recovery") ? "update-password" : "login"
   );
@@ -114,7 +119,7 @@ export default function Auth() {
       password,
       options: {
         data: { display_name: displayName.trim() },
-        emailRedirectTo: "https://coupleaccouting.vercel.app/",
+        emailRedirectTo: redirectTo ?? "https://coupleaccouting.vercel.app/",
       },
     });
 
@@ -135,7 +140,9 @@ export default function Auth() {
     setLoading(true);
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${window.location.origin}/` },
+      options: {
+  redirectTo: redirectTo ?? `${window.location.origin}/`,
+    },
     });
     if (oauthError) {
       setLoading(false);
