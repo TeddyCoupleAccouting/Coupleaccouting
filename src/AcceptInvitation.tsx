@@ -9,6 +9,8 @@ type Props = {
   authLoading: boolean;
 };
 
+const ACCEPTED_KEY = "couple_finance_invitation_accepted";
+
 export default function AcceptInvitation({
   session,
   authLoading,
@@ -18,6 +20,9 @@ export default function AcceptInvitation({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [alreadyAccepted] = useState(
+    () => sessionStorage.getItem(ACCEPTED_KEY) === "true"
+  );
 
   async function handleAcceptInvitation() {
     if (!token || !session?.user) return;
@@ -50,7 +55,11 @@ export default function AcceptInvitation({
       return;
     }
 
-    setSuccess("Welcome to your household! Your invitation has been accepted. ♡");
+    sessionStorage.setItem(ACCEPTED_KEY, "true");
+
+    setSuccess(
+      "Welcome to your household! Your invitation has been accepted. ♡"
+    );
 
     window.history.replaceState(
       {},
@@ -64,6 +73,46 @@ export default function AcceptInvitation({
       <main className="auth-screen">
         <div className="auth-card">
           <p>Getting your invitation ready...</p>
+        </div>
+      </main>
+    );
+  }
+
+  // Show success before checking whether the URL still has a token.
+  if (success || alreadyAccepted) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <a className="auth-brand" href="/">
+            <span className="auth-brand-icon">♡</span>
+            <span>
+              together<span className="auth-brand-dot">.</span>
+            </span>
+          </a>
+
+          <div className="auth-card-heading">
+            <span className="auth-mini-label">A LITTLE SPACE TOGETHER</span>
+            <h2>You're all set! ♡</h2>
+            <p>
+              Welcome to your household. Your invitation has been accepted.
+            </p>
+          </div>
+
+          <p className="auth-success" role="status">
+            {success || "This invitation has already been accepted. ♡"}
+          </p>
+
+          <button
+            className="auth-submit"
+            type="button"
+            onClick={() => window.location.assign("/")}
+          >
+            Go to my household ♡
+          </button>
+
+          <p className="auth-footer">
+            MADE WITH A LITTLE LOVE ♥ FOR YOUR LIFE TOGETHER
+          </p>
         </div>
       </main>
     );
@@ -92,7 +141,9 @@ export default function AcceptInvitation({
       <div className="auth-card">
         <a className="auth-brand" href="/">
           <span className="auth-brand-icon">♡</span>
-          <span>together<span className="auth-brand-dot">.</span></span>
+          <span>
+            together<span className="auth-brand-dot">.</span>
+          </span>
         </a>
 
         <div className="auth-card-heading">
@@ -111,30 +162,19 @@ export default function AcceptInvitation({
         </div>
 
         {error && (
-          <p className="auth-error" role="alert">{error}</p>
+          <p className="auth-error" role="alert">
+            {error}
+          </p>
         )}
 
-        {success ? (
-          <>
-            <p className="auth-success" role="status">{success}</p>
-            <button
-              className="auth-submit"
-              type="button"
-              onClick={() => window.location.assign("/")}
-            >
-              Go to my household ♡
-            </button>
-          </>
-        ) : (
-          <button
-            className="auth-submit"
-            type="button"
-            onClick={handleAcceptInvitation}
-            disabled={loading}
-          >
-            {loading ? "Accepting invitation..." : "Accept Invitation ♡"}
-          </button>
-        )}
+        <button
+          className="auth-submit"
+          type="button"
+          onClick={handleAcceptInvitation}
+          disabled={loading}
+        >
+          {loading ? "Accepting invitation..." : "Accept Invitation ♡"}
+        </button>
 
         <p className="auth-footer">
           MADE WITH A LITTLE LOVE ♥ FOR YOUR LIFE TOGETHER
