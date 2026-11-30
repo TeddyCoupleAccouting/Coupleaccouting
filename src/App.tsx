@@ -320,10 +320,11 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
       }
 
       
+
 const { data, error } = await supabase
   .from("categories")
   .select("id, household_id, name, kind, is_default, created_by, parent_id, icon, is_active, sort_order")
-  .eq("household_id", householdId)
+  .eq("household_id", categoryHouseholdId)
   .eq("is_active", true)
   .order("sort_order", { ascending: true })
   .order("name", { ascending: true });
