@@ -5,7 +5,6 @@ import type { Session } from "@supabase/supabase-js";
 import "./App.css";
 import { supabase } from "./supabase";
 import Auth from "./Auth";
-import AcceptInvitation from "./AcceptInvitation";
 
 type Space = "household" | "personal";
 type Tab = "Home" | "Activity" | "Reports" | "My Finance" | "Settings";
@@ -15,7 +14,6 @@ type Transaction = {
     id: string | number;
   name: string;
   category: string;
-  categoryId?: string | null;
   amount: number;
   type: TransactionType;
   space: Space;
@@ -87,8 +85,6 @@ export default function App() {
 const [showAllRepayments, setShowAllRepayments] = useState(false);
 const [householdMembers, setHouseholdMembers] = useState<HouseholdMember[]>([]);
 const [households, setHouseholds] = useState<HouseholdRecord[]>([]);
-const [householdsLoading, setHouseholdsLoading] = useState(true);
-const [householdsLoadFailed, setHouseholdsLoadFailed] = useState(false);
 const [activeHouseholdId, setActiveHouseholdId] = useState<string | null>(null);
 const [householdSettingsTab, setHouseholdSettingsTab] = useState<"general" | "members" | "invitations" | "permissions">("general");
 const [settingsSection, setSettingsSection] = useState<"profile" | "households" | "personal" | "preferences">("profile");
@@ -99,13 +95,16 @@ const [householdSaving, setHouseholdSaving] = useState(false);
 const [memberEditId, setMemberEditId] = useState<string | null>(null);
 const [memberNameDraft, setMemberNameDraft] = useState("");
 const [memberAvatarDraft, setMemberAvatarDraft] = useState("🐻");
+const [memberActionConfirmation, setMemberActionConfirmation] = useState<{ type: "remove" | "leave"; memberId: string } | null>(null);
+const [memberActionSaving, setMemberActionSaving] = useState(false);
+const [showDeleteHouseholdConfirmation, setShowDeleteHouseholdConfirmation] = useState(false);
+const [deleteHouseholdNameConfirmation, setDeleteHouseholdNameConfirmation] = useState("");
+const [deleteHouseholdSaving, setDeleteHouseholdSaving] = useState(false);
 const [inviteEmail, setInviteEmail] = useState("");
 const [inviteMessage, setInviteMessage] = useState("");
 const [showCreateHousehold, setShowCreateHousehold] = useState(false);
-const [showCreateHouseholdModal, setShowCreateHouseholdModal] = useState(false);
 const [newHouseholdName, setNewHouseholdName] = useState("");
 const [session, setSession] = useState<Session | null>(null);
-const [authLoading, setAuthLoading] = useState(true);
 const [displayName, setDisplayName] = useState("");
 const [profileMessage, setProfileMessage] = useState("");
 const [categories, setCategories] = useState<CategoryRecord[]>([]);
@@ -127,13 +126,9 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
     if (!session?.user) {
       setHouseholds([]);
       setActiveHouseholdId(null);
-      setHouseholdsLoading(false);
-      setHouseholdsLoadFailed(false);
       return;
     }
     let cancelled = false;
-    setHouseholdsLoading(true);
-    setHouseholdsLoadFailed(false);
     async function loadHouseholds() {
       const { data: memberships, error } = await supabase
         .from("household_members")
@@ -141,33 +136,21 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
         .eq("user_id", session!.user.id);
       if (error) {
         console.error("Failed to load households:", error.message);
-        if (!cancelled) {
-          setHouseholdsLoadFailed(true);
-          setHouseholdsLoading(false);
-        }
         return;
       }
       const ids = (memberships ?? []).map((row) => row.household_id);
       if (!ids.length) {
-        if (!cancelled) {
-          setHouseholds([]);
-          setActiveHouseholdId(null);
-          setHouseholdsLoading(false);
-          setHouseholdsLoadFailed(false);
-        }
+        if (!cancelled) { setHouseholds([]); setActiveHouseholdId(null); }
         return;
       }
       const { data: rows, error: householdError } = await supabase
         .from("households")
-        .select("id, name, currency, icon")
+        .select("id, name, currency, icon, is_archived")
         .in("id", ids)
+        .eq("is_archived", false)
         .order("created_at", { ascending: true });
       if (householdError) {
         console.error("Failed to load household details:", householdError.message);
-        if (!cancelled) {
-          setHouseholdsLoadFailed(true);
-          setHouseholdsLoading(false);
-        }
         return;
       }
       const roleById = new Map((memberships ?? []).map((row) => [row.household_id, row.role]));
@@ -186,8 +169,6 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
       if (!cancelled) {
         setHouseholds(loaded);
         setActiveHouseholdId((current) => current && loaded.some((h) => h.id === current) ? current : loaded[0]?.id ?? null);
-        setHouseholdsLoading(false);
-        setHouseholdsLoadFailed(false);
       }
     }
     void loadHouseholds();
@@ -202,19 +183,30 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
     }
   }, [activeHouseholdId, households]);
 
-    useEffect(() => {
-    // Clear the previous household immediately so its members are never
-    // briefly displayed while the newly selected household is loading.
-    setHouseholdMembers([]);
+    // Clear member-edit and confirmation UI when the signed-in account or
+  // selected household changes. This prevents a stale edit form from hiding
+  // the current member's Leave action after switching accounts.
+  useEffect(() => {
+    setMemberEditId(null);
+    setMemberActionConfirmation(null);
+    setMemberNameDraft("");
+    setMemberAvatarDraft("🐻");
+  }, [session?.user.id, activeHouseholdId]);
 
-    if (!session?.user || !activeHouseholdId) {
+  useEffect(() => {
+    if (!session) {
+      setHouseholdMembers([]);
       return;
     }
 
     let cancelled = false;
-    const householdId = activeHouseholdId;
 
     async function loadHouseholdMembers() {
+      if (!activeHouseholdId) {
+        if (!cancelled) setHouseholdMembers([]);
+        return;
+      }
+      const householdId = activeHouseholdId;
 
       const { data: members, error: membersError } = await supabase
         .from("household_members")
@@ -275,12 +267,10 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
   supabase.auth.getSession().then(({ data, error }) => {
     if (error) {
       console.error("Session check failed:", error.message);
-      setAuthLoading(false);
       return;
     }
 
     setSession(data.session);
-    setAuthLoading(false);
   });
 
   const {
@@ -311,23 +301,21 @@ const [showCategoryEditor, setShowCategoryEditor] = useState(false);
       setCategoryLoading(true);
       const householdId = activeHouseholdId;
       if (!householdId) {
-        console.error("No active household is selected for categories.");
         if (!cancelled) {
-          setCategoryMessage("Couldn't find your household. Please refresh and try again.");
+          setCategories([]);
+          setCategoryHouseholdId(null);
+          setCategoryMessage("");
           setCategoryLoading(false);
         }
         return;
       }
 
-      
-
-const { data, error } = await supabase
-  .from("categories")
-  .select("id, household_id, name, kind, is_default, created_by, parent_id, icon, is_active, sort_order")
-  .eq("household_id", categoryHouseholdId)
-  .eq("is_active", true)
-  .order("sort_order", { ascending: true })
-  .order("name", { ascending: true });
+      const { data, error } = await supabase
+        .from("categories")
+        .select("id, household_id, name, kind, is_default, created_by, parent_id, icon, is_active, sort_order")
+        .eq("household_id", householdId)
+        .order("sort_order", { ascending: true })
+        .order("name", { ascending: true });
 
       if (error) {
         console.error("Failed to load categories:", error.message);
@@ -450,122 +438,174 @@ async function saveHouseholdDetails() {
   setHouseholdSaving(false);
 }
 
-
 async function createHousehold() {
-  const householdName = newHouseholdName.trim();
-
-  if (!session?.user || !householdName) {
-    setHouseholdMessage("Please sign in and enter a household name.");
-    return;
-  }
-
+  if (!session?.user || !newHouseholdName.trim()) return;
   setHouseholdSaving(true);
-  setHouseholdMessage("");
-
-  // Step 1: Insert without requesting the returned row.
-  const { error: insertError } = await supabase
-    .from("households")
-    .insert({
-      name: householdName,
-      currency: "THB",
-      created_by: session.user.id,
-      icon: "🏡",
-    });
-
-  if (insertError) {
-    console.error("Household insert error:", insertError);
-    setHouseholdMessage(
-      `Couldn't create household: ${insertError.message}`
-    );
-    setHouseholdSaving(false);
-    return;
-  }
-
-  // Step 2: The database trigger creates the owner's membership.
-  // Step 3: Fetch the household in a separate request.
-  const { data: created, error: fetchError } = await supabase
-    .from("households")
+  const { data: created, error } = await supabase.from("households")
+    .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
     .select("id, name, currency, icon")
-    .eq("created_by", session.user.id)
-    .eq("name", householdName)
-    .limit(1)
-    .maybeSingle();
-
-  if (fetchError || !created) {
-    console.error("Household fetch error:", fetchError);
-    setHouseholdMessage(
-      "Household was created, but we couldn't load it. Please refresh and check your household list."
-    );
+    .single();
+  if (error) {
+    setHouseholdMessage(`Couldn't create household: ${error.message}`);
     setHouseholdSaving(false);
     return;
   }
-
-  setHouseholds((current) => [
-    ...current,
-    {
-      ...created,
-      icon: created.icon ?? "🏡",
-      role: "owner",
-      memberCount: 1,
-    },
-  ]);
-
+  // The existing add_household_creator trigger creates the owner's membership.
+  setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
   setActiveHouseholdId(created.id);
   setNewHouseholdName("");
   setShowCreateHousehold(false);
-  setShowCreateHouseholdModal(false);
   setHouseholdMessage("Your new household is ready!");
   setHouseholdSaving(false);
 }
 
 async function saveMemberIdentity(memberId: string) {
-  if (!activeHouseholdId || !memberNameDraft.trim()) return;
-  const { error } = await supabase.from("household_members")
-    .update({ display_name: memberNameDraft.trim(), avatar: memberAvatarDraft })
-    .eq("household_id", activeHouseholdId)
-    .eq("user_id", memberId);
+  if (!activeHouseholdId || !session?.user || !memberNameDraft.trim()) {
+    setHouseholdMessage("Please enter a member name.");
+    return;
+  }
+
+  const { error } = await supabase.rpc("update_household_member_identity", {
+    p_household_id: activeHouseholdId,
+    p_user_id: memberId,
+    p_display_name: memberNameDraft.trim(),
+    p_avatar: memberAvatarDraft,
+  });
+
   if (error) {
     setHouseholdMessage(`Couldn't update member: ${error.message}`);
     return;
   }
-  setHouseholdMembers((current) => current.map((m) => m.user_id === memberId ? { ...m, display_name: memberNameDraft.trim(), avatar: memberAvatarDraft } : m));
+
+  setHouseholdMembers((current) => current.map((member) =>
+    member.user_id === memberId
+      ? { ...member, display_name: memberNameDraft.trim(), avatar: memberAvatarDraft }
+      : member
+  ));
   setMemberEditId(null);
   setHouseholdMessage("Member details updated.");
 }
 
+async function confirmMemberAction() {
+  if (!memberActionConfirmation || !activeHouseholdId || !session?.user) return;
 
-async function createHouseholdInvitation() {
-  if (!session?.user || !activeHouseholdId || !inviteEmail.trim()) {
-    setInviteMessage("Please enter an email address.");
+  const { type, memberId } = memberActionConfirmation;
+  const householdId = activeHouseholdId;
+  const currentUserId = session.user.id;
+
+  if (type === "remove" && (activeHousehold?.role !== "owner" || memberId === currentUserId)) {
+    setHouseholdMessage("Only the owner can remove another household member.");
+    setMemberActionConfirmation(null);
     return;
   }
 
-  setInviteMessage("Sending invitation...");
+  if (type === "leave" && (memberId !== currentUserId || activeHousehold?.role === "owner")) {
+    setHouseholdMessage("Owners must transfer ownership or delete the household. Members can leave their household here.");
+    setMemberActionConfirmation(null);
+    return;
+  }
 
-  const { data, error } = await supabase.functions.invoke(
-    "send-household-invitation",
-    {
-      body: {
-        household_id: activeHouseholdId,
-        email: inviteEmail.trim().toLowerCase(),
-      },
-    }
-  );
+  setMemberActionSaving(true);
+  setHouseholdMessage("");
+
+  const { error } = type === "remove"
+    ? await supabase.rpc("remove_household_member", {
+        p_household_id: householdId,
+        p_user_id: memberId,
+      })
+    : await supabase.rpc("leave_household", {
+        p_household_id: householdId,
+      });
 
   if (error) {
-    setInviteMessage(`Couldn't send invitation: ${error.message}`);
+    console.error(`Household member ${type} failed:`, error.message);
+    setHouseholdMessage(`Couldn't ${type === "remove" ? "remove this member" : "leave this household"}: ${error.message}`);
+    setMemberActionSaving(false);
+    setMemberActionConfirmation(null);
     return;
   }
 
-  if (data?.error) {
-    setInviteMessage(`Couldn't send invitation: ${data.error}`);
+  if (type === "remove") {
+    setHouseholdMembers((current) => current.filter((member) => member.user_id !== memberId));
+    setHouseholds((current) => current.map((household) =>
+      household.id === householdId
+        ? { ...household, memberCount: Math.max(0, household.memberCount - 1) }
+        : household
+    ));
+    if (memberEditId === memberId) setMemberEditId(null);
+    setHouseholdMessage("Member removed. Shared financial history has been kept.");
+  } else {
+    const remainingHouseholds = households.filter((household) => household.id !== householdId);
+    setHouseholds(remainingHouseholds);
+    setActiveHouseholdId(remainingHouseholds[0]?.id ?? null);
+    setHouseholdMembers([]);
+    setMemberEditId(null);
+    setHouseholdNameDraft("");
+    setHouseholdIconDraft("🏡");
+    if (remainingHouseholds.length === 0) {
+      setSpace("personal");
+      setTab("My Finance");
+    } else {
+      setHouseholdMessage("You left the previous household. Its shared financial history has been kept.");
+    }
+  }
+
+  setMemberActionConfirmation(null);
+  setMemberActionSaving(false);
+}
+
+async function confirmDeleteHousehold() {
+  if (!activeHouseholdId || !session?.user || activeHousehold?.role !== "owner") {
+    setHouseholdMessage("Only the household owner can delete this household.");
     return;
   }
 
-  setInviteMessage(
-    data?.message ?? "Invitation email sent successfully."
-  );
-  setInviteEmail("");
+  const householdName = activeHousehold.name;
+  if (deleteHouseholdNameConfirmation.trim() !== householdName) {
+    setHouseholdMessage("Please type the household name exactly to confirm deletion.");
+    return;
+  }
+
+  setDeleteHouseholdSaving(true);
+  setHouseholdMessage("");
+
+  const { error } = await supabase.rpc("delete_household", {
+    p_household_id: activeHouseholdId,
+  });
+
+  if (error) {
+    console.error("Household deletion failed:", error.message);
+    setHouseholdMessage(`Couldn't delete household: ${error.message}`);
+    setDeleteHouseholdSaving(false);
+    return;
+  }
+
+  const remainingHouseholds = households.filter((household) => household.id !== activeHouseholdId);
+  setHouseholds(remainingHouseholds);
+  setActiveHouseholdId(remainingHouseholds[0]?.id ?? null);
+  setHouseholdMembers([]);
+  setMemberEditId(null);
+  setMemberActionConfirmation(null);
+  setShowDeleteHouseholdConfirmation(false);
+  setDeleteHouseholdNameConfirmation("");
+  setHouseholdMessage("Household deleted successfully.");
+  if (remainingHouseholds.length === 0) {
+    setSpace("personal");
+    setTab("My Finance");
+  }
+  setDeleteHouseholdSaving(false);
+}
+
+async function createHouseholdInvitation() {
+  if (!activeHouseholdId || !inviteEmail.trim()) return;
+  const { error } = await supabase.from("household_invitations").insert({
+    household_id: activeHouseholdId,
+    email: inviteEmail.trim().toLowerCase(),
+    invited_by: session!.user.id,
+    role: "member",
+  });
+  setInviteMessage(error ? `Couldn't create invitation: ${error.message}` : "Invitation created. Email delivery still needs to be connected.");
+  if (!error) setInviteEmail("");
 }
 
 async function handleSaveProfile() {
@@ -690,6 +730,7 @@ const [savingEdit, setSavingEdit] = useState(false);
 
 const [search, setSearch] = useState("");
 const [showActivityFilters, setShowActivityFilters] = useState(false);
+const [expandedTransactionId, setExpandedTransactionId] = useState<string | number | null>(null);
 
 const [activityTypeFilter, setActivityTypeFilter] = useState<
   "all" | "expense" | "income"
@@ -756,7 +797,6 @@ const [activityEndDate, setActivityEndDate] = useState("");
         category: item.category_id
           ? categoryNames.get(item.category_id) ?? "Other Expenses"
           : "Other Expenses",
-        categoryId: item.category_id ?? null,
         amount: Number(item.amount),
         type: item.kind,
         space: item.scope === "shared" ? "household" : "personal",
@@ -1583,8 +1623,8 @@ async function handleSaveTransactionEdit() {
     return;
   }
 
-  if (!editCategory) {
-    setEditError("Please choose a category from your Settings.");
+  if (!editCategory.trim()) {
+    setEditError("Please enter a category.");
     return;
   }
 
@@ -1639,18 +1679,36 @@ async function handleSaveTransactionEdit() {
   setEditError("");
 
   try {
+    const categoryNames: Record<string, string> = {
+      Food: "Food & Groceries",
+      Groceries: "Food & Groceries",
+      Housing: "Rent",
+      Bills: "Utilities",
+      Transport: "Transportation",
+      Health: "Healthcare",
+      Other: "Other Expenses",
+      Salary: "Salary",
+      Freelance: "Freelance",
+      "Business income": "Other Income",
+      "Other income": "Other Income",
+    };
+
+    const databaseCategoryName =
+      categoryNames[editCategory.trim()] ?? editCategory.trim();
+
     const { data: categoryRow, error: categoryError } = await supabase
       .from("categories")
-      .select("id, name")
-      .eq("id", editCategory)
+      .select("id")
+      .eq("name", databaseCategoryName)
       .eq("kind", selectedTransaction.type)
+      .limit(1)
       .maybeSingle();
 
     if (categoryError) throw categoryError;
 
     if (!categoryRow) {
       throw new Error(
-        "That category is no longer available. Please choose another category from Settings."
+        `The category "${databaseCategoryName}" is not available for this transaction type.`
       );
     }
 
@@ -1688,8 +1746,7 @@ const updatedTransaction: Transaction = {
   ...selectedTransaction,
   name: trimmedName,
   amount: value,
-  category: categoryRow.name,
-  categoryId: categoryRow.id,
+  category: databaseCategoryName,
   date: editDate,
   notes: editNotes.trim() || null,
   shares: isChangingSharedExpenseAmount
@@ -1814,30 +1871,9 @@ setSharedBalance((current) =>
     }
   }
 
-  if (authLoading) {
-    return (
-      <div className="auth-screen auth-loading-screen">
-        <div className="auth-loading-card">
-          <span className="auth-brand-icon">♡</span>
-          <strong>together<span className="auth-brand-dot">.</span></strong>
-          <p>Getting your little corner ready...</p>
-        </div>
-      </div>
-    );
-  }
-
-if (window.location.pathname === "/accept-invitation") {
-  return (
-    <AcceptInvitation
-      session={session}
-      authLoading={authLoading}
-    />
-  );
+  if (!session) {
+  return <Auth />;
 }
-
-  if (!session || window.location.hash.includes("type=recovery")) {
-    return <Auth />;
-  }
 
 return (
   <div className={`app ${personal ? "personal-theme" : "household-theme"}`}>
@@ -1975,36 +2011,15 @@ return (
                   <p>Every small step helps build the life you want together.</p>
                 </div>
                 <div className="couple-avatars">
-                  {!householdsLoading && !householdsLoadFailed && households.length === 0 ? (
-                    <button
-                      type="button"
-                      className="couple-create-household-button"
-                      onClick={() => {
-                        setNewHouseholdName("");
-                        setHouseholdMessage("");
-                        setShowCreateHouseholdModal(true);
-                      }}
-                    >
-                      ＋ Create household
-                    </button>
-                  ) : (
-                    <>
-                      {householdMembers.slice(0, 2).map((member, index) => (
-                        <div className="couple-member" key={member.user_id}>
-                          <div className={`big-avatar ${index === 0 ? "bear" : "bunny"}`}>
-                            {member.avatar || (index === 0 ? "🐻" : "🐰")}
-                          </div>
-                          <span>{member.display_name}</span>
-                        </div>
-                      ))}
-                      {householdMembers.length > 1 && (
-                        <span className="heart-between">♥</span>
-                      )}
-                      {households.length > 0 && householdMembers.length === 1 && (
-                        <span className="couple-invite-hint">Invite your partner ♡</span>
-                      )}
-                    </>
-                  )}
+                  <div className="couple-member">
+                    <div className="big-avatar bear">🐻</div>
+                    <span>{householdMembers.find((member) => member.display_name.toLowerCase().includes("teddy"))?.display_name || "Teddy"}</span>
+                  </div>
+                  <span className="heart-between">♥</span>
+                  <div className="couple-member">
+                    <div className="big-avatar bunny">🐰</div>
+                    <span>{householdMembers.find((member) => member.display_name.toLowerCase().includes("linlanee"))?.display_name || "Linlanee"}</span>
+                  </div>
                 </div>
                 <span className="banner-decoration decoration-one">✦</span>
                 <span className="banner-decoration decoration-two">♡</span>
@@ -2133,6 +2148,8 @@ return (
                   items={visibleTransactions.slice(0, 3)}
                   householdMembers={householdMembers}
                   currentUserId={session?.user.id ?? ""}
+                  expandedTransactionId={expandedTransactionId}
+                  onToggleTransaction={(id) => setExpandedTransactionId((current) => current === id ? null : id)}
                   onSelectTransaction={setSelectedTransaction}
                   />
                 </article>
@@ -2392,8 +2409,11 @@ return (
                     <div><span className="section-kicker">JUST YOURS</span><h2>Recent transactions</h2></div>
                     <button className="subtle-button" onClick={() => setTab("Activity")}>View all →</button>
                   </div>
-                  <TransactionList items={visibleTransactions.slice(0, 4)} 
-                  onSelectTransaction={setSelectedTransaction}
+                  <TransactionList
+                    items={visibleTransactions.slice(0, 4)}
+                    expandedTransactionId={expandedTransactionId}
+                    onToggleTransaction={(id) => setExpandedTransactionId((current) => current === id ? null : id)}
+                    onSelectTransaction={setSelectedTransaction}
                   />
                 </article>
               </section>
@@ -2497,19 +2517,100 @@ return (
                         <label><span><strong>Household Name</strong><small>The name of your shared space.</small></span><input value={householdNameDraft} onChange={(e) => setHouseholdNameDraft(e.target.value)} /></label>
                         <div className="household-icon-field"><span><strong>Household Icon</strong><small>Choose an icon for this household.</small></span><div>{["🏡","💗","🌱","☕","🐾","🧳","🏢","🏠"].map((icon) => <button type="button" key={icon} className={householdIconDraft === icon ? "selected" : ""} onClick={() => setHouseholdIconDraft(icon)}>{icon}</button>)}</div></div>
                         <button type="button" className="primary-button household-save-button" disabled={householdSaving} onClick={() => void saveHouseholdDetails()}>{householdSaving ? "Saving..." : "Save changes"}</button>
+                        {activeHousehold?.role === "owner" && (
+                          <div className="household-danger-zone">
+                            <div>
+                              <strong>Delete Household</strong>
+                              <p>Permanently delete this household. This action cannot be undone.</p>
+                            </div>
+                            {!showDeleteHouseholdConfirmation ? (
+                              <button type="button" className="member-danger-action" onClick={() => { setShowDeleteHouseholdConfirmation(true); setDeleteHouseholdNameConfirmation(""); setHouseholdMessage(""); }}>Delete Household</button>
+                            ) : (
+                              <div className="household-delete-confirmation">
+                                <label htmlFor="delete-household-name">Type <strong>{activeHousehold.name}</strong> to confirm</label>
+                                <input id="delete-household-name" value={deleteHouseholdNameConfirmation} onChange={(event) => setDeleteHouseholdNameConfirmation(event.target.value)} placeholder="Household name" />
+                                <div className="member-confirmation-actions">
+                                  <button type="button" className="secondary-button" disabled={deleteHouseholdSaving} onClick={() => { setShowDeleteHouseholdConfirmation(false); setDeleteHouseholdNameConfirmation(""); }}>Cancel</button>
+                                  <button type="button" className="member-danger-action confirm" disabled={deleteHouseholdSaving || deleteHouseholdNameConfirmation.trim() !== activeHousehold.name} onClick={() => void confirmDeleteHousehold()}>{deleteHouseholdSaving ? "Deleting..." : "Confirm delete"}</button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                     {householdSettingsTab === "members" && (
                       <div className="household-members-list">
-                        <div className="household-members-title"><div><strong>Household Members</strong><small>Member names and avatars belong to this household only.</small></div></div>
-                        {householdMembers.map((member) => (
-                          <div className={`household-member-row ${memberEditId === member.user_id ? "is-editing" : ""}`} key={member.user_id}>
-                            <span className="household-member-avatar">{member.avatar || (member.user_id === session.user.id ? "🐻" : "🐰")}</span>
-                            {memberEditId === member.user_id ? (
-                              <div className="member-edit-fields"><input value={memberNameDraft} onChange={(e) => setMemberNameDraft(e.target.value)} /><div>{["🐻","🐰","🐱","🐶","🦊","🐼","🐸","🐨"].map((avatar) => <button type="button" key={avatar} className={memberAvatarDraft === avatar ? "selected" : ""} onClick={() => setMemberAvatarDraft(avatar)}>{avatar}</button>)}</div><button type="button" className="primary-button" onClick={() => void saveMemberIdentity(member.user_id)}>Save</button></div>
-                            ) : <><div className="household-member-info"><strong>{member.display_name}</strong><small>{member.role === "owner" ? "♛ Owner" : "Member"}</small></div><button type="button" className="secondary-button" onClick={() => { setMemberEditId(member.user_id); setMemberNameDraft(member.display_name); setMemberAvatarDraft(member.avatar || (member.user_id === session.user.id ? "🐻" : "🐰")); }}>✎ Edit</button></>}
+                        <div className="household-members-title">
+                          <div>
+                            <strong>Household Members</strong>
+                            <small>{householdMembers.length} {householdMembers.length === 1 ? "person" : "people"} sharing this household</small>
                           </div>
-                        ))}
+                        </div>
+
+                        {householdMembers.map((member) => {
+                          const isCurrentUser = member.user_id === session.user.id;
+                          const canEditMember = activeHousehold?.role === "owner" || isCurrentUser;
+                          const canRemoveMember = activeHousehold?.role === "owner" && !isCurrentUser && member.role !== "owner";
+
+                          return (
+                            <div className={`household-member-row ${memberEditId === member.user_id ? "is-editing" : ""}`} key={member.user_id}>
+                              <span className="household-member-avatar">{member.avatar || (isCurrentUser ? "🐻" : "🐰")}</span>
+                              {memberEditId === member.user_id ? (
+                                <div className="member-edit-fields">
+                                  <input maxLength={60} value={memberNameDraft} onChange={(e) => setMemberNameDraft(e.target.value)} aria-label="Member display name" />
+                                  <div>{["🐻","🐰","🐱","🐶","🦊","🐼","🐸","🐨"].map((avatar) => <button type="button" key={avatar} className={memberAvatarDraft === avatar ? "selected" : ""} onClick={() => setMemberAvatarDraft(avatar)} aria-label={`Choose ${avatar} avatar`}>{avatar}</button>)}</div>
+                                  <div className="member-edit-actions">
+                                    <button type="button" className="primary-button member-save-button" onClick={() => void saveMemberIdentity(member.user_id)}>Save changes</button>
+                                    <button type="button" className="secondary-button member-cancel-button" onClick={() => setMemberEditId(null)}>Cancel</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="household-member-info">
+                                    <strong>{member.display_name} {isCurrentUser && <span className="member-you-label">You</span>}</strong>
+                                    <small>{member.role === "owner" ? "♛ Household owner" : "Household member"}</small>
+                                  </div>
+                                  <div className="household-member-actions">
+                                    {canEditMember && (
+                                      <button type="button" className="secondary-button member-edit-trigger" onClick={() => {
+                                        setMemberEditId(member.user_id);
+                                        setMemberNameDraft(member.display_name);
+                                        setMemberAvatarDraft(member.avatar || (isCurrentUser ? "🐻" : "🐰"));
+                                        setHouseholdMessage("");
+                                      }}>✎ Edit</button>
+                                    )}
+                                    {canRemoveMember && (
+                                      <button type="button" className="member-danger-action" onClick={() => setMemberActionConfirmation({ type: "remove", memberId: member.user_id })}>Remove</button>
+                                    )}
+                                    {isCurrentUser && member.role !== "owner" && (
+                                      <button type="button" className="member-danger-action" onClick={() => setMemberActionConfirmation({ type: "leave", memberId: member.user_id })}>Leave</button>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {memberActionConfirmation && (
+                          <div className="member-confirmation-panel" role="alertdialog" aria-live="polite">
+                            <div>
+                              <strong>{memberActionConfirmation.type === "remove" ? "Remove this member?" : "Leave this household?"}</strong>
+                              <p>
+                                {memberActionConfirmation.type === "remove"
+                                  ? `This will remove ${householdMembers.find((member) => member.user_id === memberActionConfirmation.memberId)?.display_name ?? "this member"} from the household. Existing shared transactions and financial history will remain.`
+                                  : "You will lose access to this household's shared finances. Shared transactions and your personal finance records will not be deleted."}
+                              </p>
+                            </div>
+                            <div className="member-confirmation-actions">
+                              <button type="button" className="secondary-button" disabled={memberActionSaving} onClick={() => setMemberActionConfirmation(null)}>Cancel</button>
+                              <button type="button" className="member-danger-action confirm" disabled={memberActionSaving} onClick={() => void confirmMemberAction()}>
+                                {memberActionSaving ? "Please wait..." : memberActionConfirmation.type === "remove" ? "Remove member" : "Leave household"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                     {householdSettingsTab === "invitations" && (
@@ -2671,99 +2772,79 @@ return (
   </div>
 </div>
 
-<div className="activity-filter-summary">
-  <span>
-    Filters: Date · Paid by · Category
-    {((activityStartDate ? 1 : 0) + (activityEndDate ? 1 : 0) +
-      (activityPersonFilter !== "all" ? 1 : 0) + (activityCategoryFilter !== "all" ? 1 : 0)) > 0 && (
-      <strong className="activity-filter-active-count">
-        {(activityStartDate ? 1 : 0) + (activityEndDate ? 1 : 0) +
-          (activityPersonFilter !== "all" ? 1 : 0) + (activityCategoryFilter !== "all" ? 1 : 0)} active
-      </strong>
-    )}
-  </span>
+<div className="activity-filter-toolbar">
   <button
     type="button"
-    className="activity-filter-icon-button"
-    onClick={() => setShowActivityFilters(true)}
-    aria-label="Open transaction filters"
-    aria-haspopup="dialog"
+    className={`activity-filter-toggle ${showActivityFilters ? "open" : ""}`}
+    onClick={() => setShowActivityFilters((current) => !current)}
+    aria-expanded={showActivityFilters}
+    aria-controls="activity-advanced-filters"
   >
-    <span aria-hidden="true">☷</span>
+    <span>⚙</span>
+    <span>Filters</span>
+    {((activityStartDate ? 1 : 0) + (activityEndDate ? 1 : 0) +
+      (activityPersonFilter !== "all" ? 1 : 0) + (activityCategoryFilter !== "all" ? 1 : 0)) > 0 && (
+      <span className="activity-filter-badge">
+        {(activityStartDate ? 1 : 0) + (activityEndDate ? 1 : 0) +
+          (activityPersonFilter !== "all" ? 1 : 0) + (activityCategoryFilter !== "all" ? 1 : 0)}
+      </span>
+    )}
+    <span className="activity-filter-chevron">{showActivityFilters ? "⌃" : "⌄"}</span>
   </button>
-</div>
-
-{showActivityFilters && (
-  <div className="activity-filter-modal-backdrop" onClick={() => setShowActivityFilters(false)}>
-    <section
-      className="activity-filter-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="activity-filter-modal-title"
-      onClick={(event) => event.stopPropagation()}
-    >
-      <div className="activity-filter-modal-heading">
-        <div>
-          <span className="section-kicker">REFINE YOUR HISTORY</span>
-          <h3 id="activity-filter-modal-title">Filters</h3>
-        </div>
-        <button type="button" className="activity-filter-modal-close" onClick={() => setShowActivityFilters(false)} aria-label="Close filters">×</button>
+  {showActivityFilters && (
+    <div className="activity-secondary-filters" id="activity-advanced-filters">
+      <div className="activity-date-filters">
+        <label>
+          <span>From</span>
+          <input type="date" value={activityStartDate}
+            onChange={(event) => setActivityStartDate(event.target.value)} aria-label="Start date" />
+        </label>
+        <label>
+          <span>To</span>
+          <input type="date" value={activityEndDate} min={activityStartDate || undefined}
+            onChange={(event) => setActivityEndDate(event.target.value)} aria-label="End date" />
+        </label>
       </div>
-
-      <div className="activity-filter-modal-fields">
-        <div className="activity-date-filters">
-          <label>
-            <span>From</span>
-            <input type="date" value={activityStartDate}
-              onChange={(event) => setActivityStartDate(event.target.value)} aria-label="Start date" />
-          </label>
-          <label>
-            <span>To</span>
-            <input type="date" value={activityEndDate} min={activityStartDate || undefined}
-              onChange={(event) => setActivityEndDate(event.target.value)} aria-label="End date" />
-          </label>
-        </div>
-        {!personal && (
-          <div className="activity-person-filter">
-            <label htmlFor="activity-person-select">Paid by</label>
-            <select id="activity-person-select" className="activity-category-select"
-              value={activityPersonFilter} onChange={(event) => setActivityPersonFilter(event.target.value)}>
-              <option value="all">Everyone</option>
-              {householdMembers.map((member) => (
-                <option key={member.user_id} value={member.user_id}>
-                  {member.user_id === session?.user.id ? `Me (${member.display_name})` : member.display_name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className="activity-category-filter">
-          <label htmlFor="activity-category-select">Category</label>
-          <select id="activity-category-select" className="activity-category-select"
-            value={activityCategoryFilter} onChange={(event) => setActivityCategoryFilter(event.target.value)}>
-            <option value="all">All categories</option>
-            {[...new Set(visibleTransactions.map((item) => item.category))].sort().map((category) => (
-              <option key={category} value={category}>{category}</option>
+      {!personal && (
+        <div className="activity-person-filter">
+          <label htmlFor="activity-person-select">Paid by</label>
+          <select id="activity-person-select" className="activity-category-select"
+            value={activityPersonFilter} onChange={(event) => setActivityPersonFilter(event.target.value)}>
+            <option value="all">Everyone</option>
+            {householdMembers.map((member) => (
+              <option key={member.user_id} value={member.user_id}>
+                {member.user_id === session?.user.id ? `Me (${member.display_name})` : member.display_name}
+              </option>
             ))}
           </select>
         </div>
+      )}
+      <div className="activity-category-filter">
+        <label htmlFor="activity-category-select">Category</label>
+        <select id="activity-category-select" className="activity-category-select"
+          value={activityCategoryFilter} onChange={(event) => setActivityCategoryFilter(event.target.value)}>
+          <option value="all">All categories</option>
+          {[...new Set(visibleTransactions.map((item) => item.category))].sort().map((category) => (
+            <option key={category} value={category}>{category}</option>
+          ))}
+        </select>
       </div>
-
-      <div className="activity-filter-modal-actions">
+      {(activityStartDate || activityEndDate || activityPersonFilter !== "all" || activityCategoryFilter !== "all") && (
         <button type="button" className="activity-clear-filters" onClick={() => {
           setActivityStartDate(""); setActivityEndDate("");
           setActivityPersonFilter("all"); setActivityCategoryFilter("all");
-        }}>Clear all</button>
-        <button type="button" className="primary-button" onClick={() => setShowActivityFilters(false)}>Show {filteredTransactions.length} results</button>
-      </div>
-    </section>
-  </div>
-)}
+        }}>Clear all filters</button>
+      )}
+    </div>
+  )}
+</div>
 
 <TransactionList
    items={filteredTransactions}
    householdMembers={householdMembers}
    currentUserId={session?.user.id ?? ""}
+   expandedTransactionId={expandedTransactionId}
+   onToggleTransaction={(id) => setExpandedTransactionId((current) => current === id ? null : id)}
    onSelectTransaction={setSelectedTransaction}
    />
 
@@ -3241,50 +3322,13 @@ return (
       />
     </label>
 
-    <label className="transaction-edit-category-field">
+    <label>
       Category
-      <select
-        className="transaction-edit-category-select"
+      <input
+        type="text"
         value={editCategory}
         onChange={(event) => setEditCategory(event.target.value)}
-        required
-        aria-label="Select transaction category"
-      >
-        <option value="">Choose a category</option>
-        {categories
-          .filter((item) =>
-            item.kind === selectedTransaction.type &&
-            item.parent_id === null &&
-            (item.is_active ||
-              item.id === editCategory ||
-              categories.some((child) =>
-                child.parent_id === item.id && child.id === editCategory
-              ))
-          )
-          .map((parent) => {
-            const children = categories.filter((item) =>
-              item.parent_id === parent.id &&
-              (item.is_active || item.id === editCategory)
-            );
-
-            return children.length > 0 ? (
-              <optgroup key={parent.id} label={`${parent.icon || "📁"} ${parent.name}`}>
-                {children.map((child) => (
-                  <option key={child.id} value={child.id}>
-                    {child.icon || "•"} {child.name}{!child.is_active ? " · Inactive" : ""}
-                  </option>
-                ))}
-              </optgroup>
-            ) : (
-              <option key={parent.id} value={parent.id}>
-                {parent.icon || "📁"} {parent.name}{!parent.is_active ? " · Inactive" : ""}
-              </option>
-            );
-          })}
-      </select>
-      <small className="category-select-hint">
-        Choose from your categories in Settings.
-      </small>
+      />
     </label>
 
     <label>
@@ -3357,7 +3401,7 @@ return (
       <span>Account</span>
       <strong>
         {selectedTransaction.space === "household"
-          ? `${householdIconDisplay(activeHousehold?.icon)} ${activeHousehold?.name ?? "Household"}`
+          ? "💜 Household"
           : "🌷 Personal"}
       </strong>
     </div>
@@ -3397,14 +3441,7 @@ return (
         setEditName(selectedTransaction.name);
         setEditAmount(String(selectedTransaction.amount));
         setEditNotes(selectedTransaction.notes ?? "");
-        const matchingCategory = categories.find((item) =>
-          item.id === selectedTransaction.categoryId &&
-          item.kind === selectedTransaction.type
-        ) ?? categories.find((item) =>
-          item.kind === selectedTransaction.type &&
-          item.name === selectedTransaction.category
-        );
-        setEditCategory(matchingCategory?.id ?? "");
+        setEditCategory(selectedTransaction.category);
         setEditDate(selectedTransaction.date);
         setEditError("");
         setIsEditingTransaction(true);
@@ -3422,42 +3459,6 @@ return (
     </button>
   </div>
 )}
-          </section>
-        </div>
-      )}
-
-      {showCreateHouseholdModal && (
-        <div className="modal-backdrop household-create-backdrop" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !householdSaving) setShowCreateHouseholdModal(false);
-        }}>
-          <section className="transaction-modal household-create-modal" role="dialog" aria-modal="true" aria-labelledby="create-household-title">
-            <div className="modal-heading">
-              <div>
-                <span className="section-kicker">YOUR LITTLE SPACE</span>
-                <h2 id="create-household-title">Create your household 🏡</h2>
-                <p className="welcome-description">Give your shared space a name. You can invite someone to join later.</p>
-              </div>
-              <button type="button" className="category-modal-close" aria-label="Close" disabled={householdSaving} onClick={() => setShowCreateHouseholdModal(false)}>×</button>
-            </div>
-            <label className="household-create-label" htmlFor="new-household-name">Household name</label>
-            <input
-              id="new-household-name"
-              className="household-create-name-input"
-              value={newHouseholdName}
-              onChange={(event) => setNewHouseholdName(event.target.value)}
-              placeholder="e.g. Our Home"
-              autoFocus
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && newHouseholdName.trim() && !householdSaving) void createHousehold();
-              }}
-            />
-            {householdMessage && <p className="household-status-message" role="status">{householdMessage}</p>}
-            <div className="household-create-modal-actions">
-              <button type="button" className="secondary-button" disabled={householdSaving} onClick={() => setShowCreateHouseholdModal(false)}>Cancel</button>
-              <button type="button" className="primary-button" disabled={householdSaving || !newHouseholdName.trim()} onClick={() => void createHousehold()}>
-                {householdSaving ? "Creating..." : "Create household"}
-              </button>
-            </div>
           </section>
         </div>
       )}
@@ -3484,11 +3485,15 @@ function TransactionList({
   items,
   householdMembers = [],
   currentUserId = "",
+  expandedTransactionId = null,
+  onToggleTransaction,
   onSelectTransaction,
 }: {
   items: Transaction[];
   householdMembers?: HouseholdMember[];
   currentUserId?: string;
+  expandedTransactionId?: string | number | null;
+  onToggleTransaction: (id: string | number) => void;
   onSelectTransaction: (item: Transaction) => void;
 }) {
   if (items.length === 0) {
@@ -3508,68 +3513,66 @@ function TransactionList({
         <section className="transaction-date-group" key={date}>
           <h3 className="transaction-date-heading">{formatTransactionDate(date)}</h3>
           {dateItems.map((item) => {
+            const isExpanded = expandedTransactionId === item.id;
             const isHouseholdExpense = item.space === "household" && item.type === "expense";
             const payer = householdMembers.find((member) => member.user_id === item.paidByUserId);
             const myShare = item.shares?.find((share) => share.userId === currentUserId);
             const partnerShare = item.shares?.find((share) => share.userId !== currentUserId);
-            const payerName = item.paidByUserId === currentUserId
-              ? "you"
-              : payer?.display_name ?? "your partner";
-
+            const payerName = item.paidByUserId === currentUserId ? "you" : payer?.display_name ?? "your partner";
             let balanceMessage = "";
             if (myShare && partnerShare) {
               if (item.paidByUserId === currentUserId) {
-                const partnerName = householdMembers.find(
-                  (member) => member.user_id === partnerShare.userId
-                )?.display_name ?? "Your partner";
-                balanceMessage = `${partnerName} owes you ${money(partnerShare.amount)}`;
+                balanceMessage = `${householdMembers.find((member) => member.user_id === partnerShare.userId)?.display_name ?? "Your partner"} owes you ${money(partnerShare.amount)}`;
               } else {
                 balanceMessage = `You owe ${payerName} ${money(myShare.amount)}`;
               }
             }
 
-            const splitMethodLabel = item.splitMethod ? ({
-              equal: "Split equally",
-              custom: "Custom amounts",
-              percentage: "By percentage",
-              shares: "By shares",
-              adjustment: "Adjusted split",
-            } as Record<string, string>)[item.splitMethod] ?? item.splitMethod : "Split details";
-
             return (
-              <article className="transaction-entry" key={item.id}>
-                <button
-                  type="button"
-                  className="transaction-row"
-                  onClick={() => onSelectTransaction(item)}
-                  aria-label={`View ${item.name}, ${money(item.amount)}`}
-                >
-                  <span className="transaction-icon">{item.icon}</span>
-                  <span className="transaction-info">
+              <article className={`transaction-entry ${isExpanded ? "expanded" : ""}`} key={item.id}>
+                <div className="transaction-row" role="button" tabIndex={0} aria-expanded={isExpanded}
+                  onClick={() => onToggleTransaction(item.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault(); onToggleTransaction(item.id);
+                    }
+                  }}>
+                  <div className="transaction-icon">{item.icon}</div>
+                  <div className="transaction-info">
                     <strong>{item.name}</strong>
                     <span>{item.category}</span>
-                  </span>
-                  <span className={`transaction-amount ${item.type}`}>
+                  </div>
+                  <div className={`transaction-amount ${item.type}`}>
                     {item.type === "income" ? "+" : "−"}{money(item.amount)}
-                  </span>
-                </button>
-
-                {isHouseholdExpense && item.shares && item.shares.length > 0 && (
-                  <div className="transaction-inline-split">
-                    <div className="transaction-inline-split-caption">
-                      Paid by {payerName} · {splitMethodLabel}
+                  </div>
+                  <span className="transaction-expand-indicator" aria-hidden="true">{isExpanded ? "⌃" : "⌄"}</span>
+                </div>
+                {isExpanded && (
+                  <div className="transaction-expanded-panel">
+                    <div className="transaction-expanded-meta">
+                      <span>{formatTransactionDate(item.date)}</span>
+                      <span>{item.space === "household" ? "💜 Household" : "🌷 Personal"}</span>
                     </div>
-                    <div className="transaction-inline-share-line">
-                      {item.shares.map((share) => {
-                        const memberName = share.userId === currentUserId
-                          ? "You"
-                          : householdMembers.find((member) => member.user_id === share.userId)?.display_name ?? "Partner";
-                        return `${memberName} ${money(share.amount)}`;
-                      }).join(" · ")}
-                    </div>
-                    {balanceMessage && (
-                      <div className="transaction-inline-balance">{balanceMessage}</div>
+                    {isHouseholdExpense && (
+                      <div className="household-payment-details">
+                        <div>Paid by {payerName}{item.splitMethod && <> · {({
+                          equal: "Split equally", custom: "Exact amounts", percentage: "By percentage",
+                          shares: "By shares", adjustment: "Adjusted split",
+                        } as Record<string, string>)[item.splitMethod] ?? item.splitMethod}</>}</div>
+                        {item.shares && item.shares.length > 0 && (
+                          <div>{item.shares.map((share) => {
+                            const memberName = share.userId === currentUserId ? "You" :
+                              householdMembers.find((member) => member.user_id === share.userId)?.display_name ?? "Partner";
+                            return `${memberName} ${money(share.amount)}`;
+                          }).join(" · ")}</div>
+                        )}
+                        {balanceMessage && <div className="transaction-balance-message">{balanceMessage}</div>}
+                      </div>
                     )}
+                    {item.notes && <p className="transaction-expanded-notes">{item.notes}</p>}
+                    <button type="button" className="transaction-open-details" onClick={(event) => {
+                      event.stopPropagation(); onSelectTransaction(item);
+                    }}>View details &amp; edit <span>→</span></button>
                   </div>
                 )}
               </article>
