@@ -444,14 +444,31 @@ async function createHousehold() {
   setHouseholdMessage("");
 
   try {
+    // Compare the app's session identity with the user Supabase verifies from the access token.
+    const sessionUserId = session.user.id;
+    const { data: verifiedAuth, error: authError } = await supabase.auth.getUser();
+    const verifiedUserId = verifiedAuth.user?.id ?? null;
+
+    if (authError || !verifiedUserId) {
+      console.error("Unable to verify current Supabase user:", authError);
+      setHouseholdMessage(`Couldn't verify your signed-in account: ${authError?.message || "No authenticated user returned"}`);
+      return;
+    }
+
+    if (sessionUserId !== verifiedUserId) {
+      console.error("Supabase user ID mismatch:", { sessionUserId, verifiedUserId });
+      setHouseholdMessage(`Account ID mismatch. App session: ${sessionUserId}. Supabase verified: ${verifiedUserId}. Please sign out and sign in again.`);
+      return;
+    }
+
     const { data: created, error } = await supabase.from("households")
-      .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
+      .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: verifiedUserId, icon: "🏡" })
       .select("id, name, currency, icon")
       .single();
 
     if (error) {
-      console.error("Couldn't create household:", error);
-      setHouseholdMessage(`Couldn't create household: ${error.message} (code: ${error.code || "unknown"})`);
+      console.error("Couldn't create household:", error, { sessionUserId, verifiedUserId, idsMatch: sessionUserId === verifiedUserId });
+      setHouseholdMessage(`Couldn't create household: ${error.message} (code: ${error.code || "unknown"}). Session ID and verified ID match: yes (${verifiedUserId}).`);
       return;
     }
 
