@@ -449,6 +449,21 @@ async function createHousehold() {
     const { data: verifiedAuth, error: authError } = await supabase.auth.getUser();
     const verifiedUserId = verifiedAuth.user?.id ?? null;
 
+    // Decode only the JWT payload locally to inspect role/sub claims. Never display or log the token itself.
+    let jwtRole: string | null = null;
+    let jwtSubject: string | null = null;
+    try {
+      const encodedPayload = session.access_token.split(".")[1];
+      if (!encodedPayload) throw new Error("Access token payload is missing");
+      const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+      const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+      const jwtClaims = JSON.parse(atob(paddedBase64));
+      jwtRole = typeof jwtClaims.role === "string" ? jwtClaims.role : null;
+      jwtSubject = typeof jwtClaims.sub === "string" ? jwtClaims.sub : null;
+    } catch (claimError) {
+      console.error("Unable to inspect JWT claims:", claimError);
+    }
+
     if (authError || !verifiedUserId) {
       console.error("Unable to verify current Supabase user:", authError);
       setHouseholdMessage(`Couldn't verify your signed-in account: ${authError?.message || "No authenticated user returned"}`);
@@ -467,8 +482,19 @@ async function createHousehold() {
       .single();
 
     if (error) {
-      console.error("Couldn't create household:", error, { sessionUserId, verifiedUserId, idsMatch: sessionUserId === verifiedUserId });
-      setHouseholdMessage(`Couldn't create household: ${error.message} (code: ${error.code || "unknown"}). Session ID and verified ID match: yes (${verifiedUserId}).`);
+      console.error("Couldn't create household:", error, {
+        sessionUserId,
+        verifiedUserId,
+        idsMatch: sessionUserId === verifiedUserId,
+        jwtRole,
+        jwtSubject,
+        jwtSubjectMatchesVerifiedUser: jwtSubject === verifiedUserId,
+      });
+      setHouseholdMessage(
+        `Couldn't create household: ${error.message} (code: ${error.code || "unknown"}). ` +
+        `Session ID and verified ID match: ${sessionUserId === verifiedUserId ? "yes" : "no"}. ` +
+        `JWT role: ${jwtRole ?? "unavailable"}. JWT sub matches verified ID: ${jwtSubject === verifiedUserId ? "yes" : "no"}.`
+      );
       return;
     }
 
