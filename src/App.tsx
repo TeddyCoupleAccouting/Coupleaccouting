@@ -441,22 +441,33 @@ async function saveHouseholdDetails() {
 async function createHousehold() {
   if (!session?.user || !newHouseholdName.trim()) return;
   setHouseholdSaving(true);
-  const { data: created, error } = await supabase.from("households")
-    .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
-    .select("id, name, currency, icon")
-    .single();
-  if (error) {
-    setHouseholdMessage(`Couldn't create household: ${error.message}`);
+  setHouseholdMessage("");
+
+  try {
+    const { data: created, error } = await supabase.from("households")
+      .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
+      .select("id, name, currency, icon")
+      .single();
+
+    if (error) {
+      console.error("Couldn't create household:", error);
+      setHouseholdMessage(`Couldn't create household: ${error.message} (code: ${error.code || "unknown"})`);
+      return;
+    }
+
+    // The existing add_household_creator trigger creates the owner's membership.
+    setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
+    setActiveHouseholdId(created.id);
+    setNewHouseholdName("");
+    setShowCreateHousehold(false);
+    setHouseholdMessage("Your new household is ready!");
+  } catch (caughtError) {
+    console.error("Unexpected error while creating household:", caughtError);
+    const message = caughtError instanceof Error ? caughtError.message : String(caughtError);
+    setHouseholdMessage(`Unexpected error while creating household: ${message}`);
+  } finally {
     setHouseholdSaving(false);
-    return;
   }
-  // The existing add_household_creator trigger creates the owner's membership.
-  setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
-  setActiveHouseholdId(created.id);
-  setNewHouseholdName("");
-  setShowCreateHousehold(false);
-  setHouseholdMessage("Your new household is ready!");
-  setHouseholdSaving(false);
 }
 
 async function saveMemberIdentity(memberId: string) {
@@ -1923,6 +1934,9 @@ return (
 >
   ⚙️ &nbsp; Settings
 </button>
+          <button className="settings-button" onClick={handleSignOut}>
+  ↪ &nbsp; Log out
+        </button>
         </div>
       </aside>
 
@@ -1958,7 +1972,7 @@ return (
         </header>
 
         <div className="page-content">
-          {tab !== "Settings" && <div className={`welcome-row ${!personal ? "household-welcome-row" : ""}`}>
+          {tab !== "Settings" && <div className="welcome-row">
             <div>
               <div className="eyebrow">
                 {personal ? "YOUR OWN LITTLE CORNER 🌷" : "YOUR LIFE, TOGETHER 💜"}
@@ -2463,15 +2477,6 @@ return (
                   <button className="primary-button" onClick={() => void handleSaveProfile()}>Save profile</button>
                   {profileMessage && <p role="status" className="profile-save-message">{profileMessage}</p>}
                 </div>
-                <div className="profile-logout-row">
-                  <div>
-                    <strong>Log out</strong>
-                    <p>Sign out of your Couple Finance account on this device.</p>
-                  </div>
-                  <button type="button" className="profile-logout-button" onClick={() => void handleSignOut()}>
-                    ↪ &nbsp; Log out
-                  </button>
-                </div>
               </section>
                   </div>
                 )}
@@ -2500,11 +2505,14 @@ return (
                   ))}
                 </div>
                 {showCreateHousehold && (
-                  <div className="household-create-row">
-                    <input value={newHouseholdName} onChange={(e) => setNewHouseholdName(e.target.value)} placeholder="e.g. Family Home" />
-                    <button type="button" className="primary-button" disabled={householdSaving || !newHouseholdName.trim()} onClick={() => void createHousehold()}>{householdSaving ? "Creating..." : "Create"}</button>
-                    <button type="button" className="secondary-button" onClick={() => setShowCreateHousehold(false)}>Cancel</button>
-                  </div>
+                  <>
+                    <div className="household-create-row">
+                      <input value={newHouseholdName} onChange={(e) => setNewHouseholdName(e.target.value)} placeholder="e.g. Family Home" />
+                      <button type="button" className="primary-button" disabled={householdSaving || !newHouseholdName.trim()} onClick={() => void createHousehold()}>{householdSaving ? "Creating..." : "Create"}</button>
+                      <button type="button" className="secondary-button" onClick={() => setShowCreateHousehold(false)}>Cancel</button>
+                    </div>
+                    {householdMessage && <p className="household-status-message" role="status">{householdMessage}</p>}
+                  </>
                 )}
                 {activeHouseholdId && (
                   <div className="household-detail-card">
