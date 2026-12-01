@@ -4676,3 +4676,40 @@ body {
     line-height: 1.5;
   }
 }
+
+/* Household Home: simplify the mobile introduction; keep desktop unchanged */
+@media (max-width: 850px) {
+  .household-welcome-row { display: none; }
+}
+
+/* Profile account action */
+.profile-logout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #eee7f3;
+}
+.profile-logout-row > div { min-width: 0; }
+.profile-logout-row strong { color: #493b57; font-size: 13px; }
+.profile-logout-row p { margin: 5px 0 0; color: #8b8292; font-size: 12px; line-height: 1.5; }
+.profile-logout-button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 9px 15px;
+  border: 1px solid #e8dce9;
+  border-radius: 11px;
+  background: #fff;
+  color: #755b82;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.profile-logout-button:hover { border-color: #d8c5e5; background: #fcf9ff; }
+@media (max-width: 520px) {
+  .profile-logout-row { align-items: flex-start; }
+  .profile-logout-button { min-height: 38px; }
+}

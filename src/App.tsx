@@ -1923,9 +1923,6 @@ return (
 >
   ⚙️ &nbsp; Settings
 </button>
-          <button className="settings-button" onClick={handleSignOut}>
-  ↪ &nbsp; Log out
-        </button>
         </div>
       </aside>
 
@@ -1961,7 +1958,7 @@ return (
         </header>
 
         <div className="page-content">
-          {tab !== "Settings" && <div className="welcome-row">
+          {tab !== "Settings" && <div className={`welcome-row ${!personal ? "household-welcome-row" : ""}`}>
             <div>
               <div className="eyebrow">
                 {personal ? "YOUR OWN LITTLE CORNER 🌷" : "YOUR LIFE, TOGETHER 💜"}
@@ -2465,6 +2462,15 @@ return (
                 <div className="profile-actions">
                   <button className="primary-button" onClick={() => void handleSaveProfile()}>Save profile</button>
                   {profileMessage && <p role="status" className="profile-save-message">{profileMessage}</p>}
+                </div>
+                <div className="profile-logout-row">
+                  <div>
+                    <strong>Log out</strong>
+                    <p>Sign out of your Couple Finance account on this device.</p>
+                  </div>
+                  <button type="button" className="profile-logout-button" onClick={() => void handleSignOut()}>
+                    ↪ &nbsp; Log out
+                  </button>
                 </div>
               </section>
                   </div>
