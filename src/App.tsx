@@ -1961,26 +1961,6 @@ return (
         </header>
 
         <div className="page-content">
-          {tab !== "Settings" && <div className="welcome-row">
-            <div>
-              <div className="eyebrow">
-                {personal ? "YOUR OWN LITTLE CORNER 🌷" : "YOUR LIFE, TOGETHER 💜"}
-              </div>
-              <h1>
-                {personal ? "Your money, your way." : "Together, one little step at a time."}
-              </h1>
-              <p className="welcome-description">
-                {personal
-                  ? "A private space for your goals, plans, and peace of mind."
-                  : "A little more clarity, a little less money stress."}
-              </p>
-            </div>
-            <button className="primary-button desktop-add" onClick={openAdd}>
-              <span>＋</span> Add transaction
-            </button>
-          </div>
-
-          }
           {tab !== "Settings" && <div className="space-switcher" aria-label="Finance space">
             <button
               className={!personal ? "selected household-option" : ""}
