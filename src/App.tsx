@@ -476,13 +476,18 @@ async function createHousehold() {
       return;
     }
 
-    const { data: created, error } = await supabase.from("households")
-      .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: verifiedUserId, icon: "🏡" })
-      .select("id, name, currency, icon")
-      .single();
+    // Generate the ID in the client so the INSERT can be tested without a RETURNING/SELECT request.
+    const newHouseholdId = crypto.randomUUID();
+    const { error: insertError } = await supabase.from("households").insert({
+      id: newHouseholdId,
+      name: newHouseholdName.trim(),
+      currency: "THB",
+      created_by: verifiedUserId,
+      icon: "🏡",
+    });
 
-    if (error) {
-      console.error("Couldn't create household:", error, {
+    if (insertError) {
+      console.error("Household INSERT failed:", insertError, {
         sessionUserId,
         verifiedUserId,
         idsMatch: sessionUserId === verifiedUserId,
@@ -491,9 +496,24 @@ async function createHousehold() {
         jwtSubjectMatchesVerifiedUser: jwtSubject === verifiedUserId,
       });
       setHouseholdMessage(
-        `Couldn't create household: ${error.message} (code: ${error.code || "unknown"}). ` +
+        `Household INSERT failed: ${insertError.message} (code: ${insertError.code || "unknown"}). ` +
         `Session ID and verified ID match: ${sessionUserId === verifiedUserId ? "yes" : "no"}. ` +
         `JWT role: ${jwtRole ?? "unavailable"}. JWT sub matches verified ID: ${jwtSubject === verifiedUserId ? "yes" : "no"}.`
+      );
+      return;
+    }
+
+    // Fetch separately so an INSERT success is distinguishable from a SELECT/RLS failure.
+    const { data: created, error: selectError } = await supabase.from("households")
+      .select("id, name, currency, icon")
+      .eq("id", newHouseholdId)
+      .single();
+
+    if (selectError || !created) {
+      console.error("Household INSERT succeeded, but fetching the new household failed:", selectError, { newHouseholdId });
+      setHouseholdMessage(
+        `Household was created, but couldn't load it afterward: ${selectError?.message || "No household row returned"} ` +
+        `(code: ${selectError?.code || "unknown"}). Please refresh and check whether it appears in Your Households.`
       );
       return;
     }
