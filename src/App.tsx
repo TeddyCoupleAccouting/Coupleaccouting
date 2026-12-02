@@ -441,96 +441,22 @@ async function saveHouseholdDetails() {
 async function createHousehold() {
   if (!session?.user || !newHouseholdName.trim()) return;
   setHouseholdSaving(true);
-  setHouseholdMessage("");
-
-  try {
-    // Compare the app's session identity with the user Supabase verifies from the access token.
-    const sessionUserId = session.user.id;
-    const { data: verifiedAuth, error: authError } = await supabase.auth.getUser();
-    const verifiedUserId = verifiedAuth.user?.id ?? null;
-
-    // Decode only the JWT payload locally to inspect role/sub claims. Never display or log the token itself.
-    let jwtRole: string | null = null;
-    let jwtSubject: string | null = null;
-    try {
-      const encodedPayload = session.access_token.split(".")[1];
-      if (!encodedPayload) throw new Error("Access token payload is missing");
-      const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
-      const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-      const jwtClaims = JSON.parse(atob(paddedBase64));
-      jwtRole = typeof jwtClaims.role === "string" ? jwtClaims.role : null;
-      jwtSubject = typeof jwtClaims.sub === "string" ? jwtClaims.sub : null;
-    } catch (claimError) {
-      console.error("Unable to inspect JWT claims:", claimError);
-    }
-
-    if (authError || !verifiedUserId) {
-      console.error("Unable to verify current Supabase user:", authError);
-      setHouseholdMessage(`Couldn't verify your signed-in account: ${authError?.message || "No authenticated user returned"}`);
-      return;
-    }
-
-    if (sessionUserId !== verifiedUserId) {
-      console.error("Supabase user ID mismatch:", { sessionUserId, verifiedUserId });
-      setHouseholdMessage(`Account ID mismatch. App session: ${sessionUserId}. Supabase verified: ${verifiedUserId}. Please sign out and sign in again.`);
-      return;
-    }
-
-    // Generate the ID in the client so the INSERT can be tested without a RETURNING/SELECT request.
-    const newHouseholdId = crypto.randomUUID();
-    const { error: insertError } = await supabase.from("households").insert({
-      id: newHouseholdId,
-      name: newHouseholdName.trim(),
-      currency: "THB",
-      created_by: verifiedUserId,
-      icon: "🏡",
-    });
-
-    if (insertError) {
-      console.error("Household INSERT failed:", insertError, {
-        sessionUserId,
-        verifiedUserId,
-        idsMatch: sessionUserId === verifiedUserId,
-        jwtRole,
-        jwtSubject,
-        jwtSubjectMatchesVerifiedUser: jwtSubject === verifiedUserId,
-      });
-      setHouseholdMessage(
-        `Household INSERT failed: ${insertError.message} (code: ${insertError.code || "unknown"}). ` +
-        `Session ID and verified ID match: ${sessionUserId === verifiedUserId ? "yes" : "no"}. ` +
-        `JWT role: ${jwtRole ?? "unavailable"}. JWT sub matches verified ID: ${jwtSubject === verifiedUserId ? "yes" : "no"}.`
-      );
-      return;
-    }
-
-    // Fetch separately so an INSERT success is distinguishable from a SELECT/RLS failure.
-    const { data: created, error: selectError } = await supabase.from("households")
-      .select("id, name, currency, icon")
-      .eq("id", newHouseholdId)
-      .single();
-
-    if (selectError || !created) {
-      console.error("Household INSERT succeeded, but fetching the new household failed:", selectError, { newHouseholdId });
-      setHouseholdMessage(
-        `Household was created, but couldn't load it afterward: ${selectError?.message || "No household row returned"} ` +
-        `(code: ${selectError?.code || "unknown"}). Please refresh and check whether it appears in Your Households.`
-      );
-      return;
-    }
-
-    // The existing add_household_creator trigger creates the owner's membership.
-    setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
-    setActiveHouseholdId(created.id);
-    setNewHouseholdName("");
-    setShowCreateHousehold(false);
-    setHouseholdMessage("Your new household is ready!");
-  } catch (caughtError) {
-    console.error("Unexpected error while creating household:", caughtError);
-    const message = caughtError instanceof Error ? caughtError.message : String(caughtError);
-    setHouseholdMessage(`Unexpected error while creating household: ${message}`);
-  } finally {
+  const { data: created, error } = await supabase.from("households")
+    .insert({ name: newHouseholdName.trim(), currency: "THB", created_by: session.user.id, icon: "🏡" })
+    .select("id, name, currency, icon")
+    .single();
+  if (error) {
+    setHouseholdMessage(`Couldn't create household: ${error.message}`);
     setHouseholdSaving(false);
+    return;
   }
+  // The existing add_household_creator trigger creates the owner's membership.
+  setHouseholds((current) => [...current, { ...created, icon: created.icon ?? "🏡", role: "owner", memberCount: 1 }]);
+  setActiveHouseholdId(created.id);
+  setNewHouseholdName("");
+  setShowCreateHousehold(false);
+  setHouseholdMessage("Your new household is ready!");
+  setHouseholdSaving(false);
 }
 
 async function saveMemberIdentity(memberId: string) {
@@ -2085,15 +2011,22 @@ return (
                   <p>Every small step helps build the life you want together.</p>
                 </div>
                 <div className="couple-avatars">
-                  <div className="couple-member">
-                    <div className="big-avatar bear">🐻</div>
-                    <span>{householdMembers.find((member) => member.display_name.toLowerCase().includes("teddy"))?.display_name || "Teddy"}</span>
-                  </div>
-                  <span className="heart-between">♥</span>
-                  <div className="couple-member">
-                    <div className="big-avatar bunny">🐰</div>
-                    <span>{householdMembers.find((member) => member.display_name.toLowerCase().includes("linlanee"))?.display_name || "Linlanee"}</span>
-                  </div>
+                  {householdMembers.length > 0 ? (
+                    householdMembers.map((member, index) => (
+                      <div className="couple-member" key={member.user_id}>
+                        <div className={`big-avatar ${index % 2 === 0 ? "bear" : "bunny"}`}>
+                          {member.avatar || "👤"}
+                        </div>
+                        <span>{member.display_name}</span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="couple-member">
+                      <div className="big-avatar bear">🏡</div>
+                      <span>No household selected</span>
+                    </div>
+                  )}
+                  {householdMembers.length > 1 && <span className="heart-between">♥</span>}
                 </div>
                 <span className="banner-decoration decoration-one">✦</span>
                 <span className="banner-decoration decoration-two">♡</span>
@@ -2568,14 +2501,11 @@ return (
                   ))}
                 </div>
                 {showCreateHousehold && (
-                  <>
-                    <div className="household-create-row">
-                      <input value={newHouseholdName} onChange={(e) => setNewHouseholdName(e.target.value)} placeholder="e.g. Family Home" />
-                      <button type="button" className="primary-button" disabled={householdSaving || !newHouseholdName.trim()} onClick={() => void createHousehold()}>{householdSaving ? "Creating..." : "Create"}</button>
-                      <button type="button" className="secondary-button" onClick={() => setShowCreateHousehold(false)}>Cancel</button>
-                    </div>
-                    {householdMessage && <p className="household-status-message" role="status">{householdMessage}</p>}
-                  </>
+                  <div className="household-create-row">
+                    <input value={newHouseholdName} onChange={(e) => setNewHouseholdName(e.target.value)} placeholder="e.g. Family Home" />
+                    <button type="button" className="primary-button" disabled={householdSaving || !newHouseholdName.trim()} onClick={() => void createHousehold()}>{householdSaving ? "Creating..." : "Create"}</button>
+                    <button type="button" className="secondary-button" onClick={() => setShowCreateHousehold(false)}>Cancel</button>
+                  </div>
                 )}
                 {activeHouseholdId && (
                   <div className="household-detail-card">
