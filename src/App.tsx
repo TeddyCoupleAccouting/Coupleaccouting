@@ -1980,6 +1980,13 @@ return (
             >
               🌷 My Personal Finance <span className="lock-label">PRIVATE</span>
             </button>
+            <button
+              type="button"
+              className="space-switcher-add"
+              onClick={openAdd}
+            >
+              ＋ Add transaction
+            </button>
           </div>}
 
           {tab === "Home" && !personal && (

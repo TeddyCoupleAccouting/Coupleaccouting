@@ -922,6 +922,26 @@ body {
   color: #b96182;
 }
 
+.space-switcher .space-switcher-add {
+  min-height: 38px;
+  margin-left: auto;
+  padding: 8px 13px;
+  border: 1px solid #d9c6ec;
+  border-radius: 11px;
+  background: #76529e;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 3px 10px #76529e20;
+}
+
+.space-switcher .space-switcher-add:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
 .lock-label {
   font-size: 9px;
   font-weight: 800;
@@ -1635,7 +1655,23 @@ body {
 /* Add transaction modal */
 
 .floating-add {
-  display: none;
+  position: fixed;
+  z-index: 101;
+  right: 32px;
+  bottom: 32px;
+  width: 60px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #fff;
+  border-radius: 20px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 32px;
+  line-height: 1;
+  box-shadow: 0 6px 22px #4930522b;
+  cursor: pointer;
 }
 
 .modal-backdrop {
@@ -1919,6 +1955,10 @@ body {
     justify-content: center;
     padding: 9px 10px;
     font-size: 10px;
+  }
+
+  .space-switcher .space-switcher-add {
+    display: none;
   }
 
   .couple-banner,
