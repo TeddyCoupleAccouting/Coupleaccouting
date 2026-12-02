@@ -2019,7 +2019,7 @@ return (
                     householdMembers.map((member, index) => (
                       <div className="couple-member" key={member.user_id}>
                         <div className={`big-avatar ${index % 2 === 0 ? "bear" : "bunny"}`}>
-                          {activeHouseholdIcon}
+                          {member.avatar || (index % 2 === 0 ? "🐻" : "🐰")}
                         </div>
                         <span>{member.display_name}</span>
                       </div>
