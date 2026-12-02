@@ -1875,6 +1875,10 @@ setSharedBalance((current) =>
   return <Auth />;
 }
 
+  const activeHouseholdIcon = householdIconDisplay(
+    households.find((household) => household.id === activeHouseholdId)?.icon
+  );
+
 return (
   <div className={`app ${personal ? "personal-theme" : "household-theme"}`}>
       <aside className="sidebar">
@@ -2015,7 +2019,7 @@ return (
                     householdMembers.map((member, index) => (
                       <div className="couple-member" key={member.user_id}>
                         <div className={`big-avatar ${index % 2 === 0 ? "bear" : "bunny"}`}>
-                          {member.avatar || "👤"}
+                          {activeHouseholdIcon}
                         </div>
                         <span>{member.display_name}</span>
                       </div>
