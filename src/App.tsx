@@ -1875,10 +1875,6 @@ setSharedBalance((current) =>
   return <Auth />;
 }
 
-  const activeHouseholdIcon = householdIconDisplay(
-    households.find((household) => household.id === activeHouseholdId)?.icon
-  );
-
 return (
   <div className={`app ${personal ? "personal-theme" : "household-theme"}`}>
       <aside className="sidebar">
